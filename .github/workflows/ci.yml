@@ -1,0 +1,56 @@
+
+name: Apples Application CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build-and-test:
+    name: Build and Integration Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose
+        run: docker compose config
+
+      - name: Build application
+        run: docker compose build
+
+      - name: Start infrastructure
+        run: docker compose up -d
+
+      - name: Wait for services
+        run: |
+          for i in $(seq 1 30); do
+            if [ "$(docker inspect --format '{{.State.Health.Status}}' apples-app 2>/dev/null)" = "healthy" ] &&
+               [ "$(docker inspect --format '{{.State.Health.Status}}' apples-mongodb 2>/dev/null)" = "healthy" ] &&
+               [ "$(docker inspect --format '{{.State.Health.Status}}' apples-nginx 2>/dev/null)" = "healthy" ]; then
+              echo "All services are healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          docker compose ps
+          exit 1
+
+      - name: Run integration tests
+        run: |
+          chmod +x tests/test-api.sh
+          ./tests/test-api.sh
+
+      - name: Show container status
+        if: always()
+        run: docker compose ps
+
+      - name: Cleanup
+        if: always()
+        run: docker compose down -v
