@@ -1,0 +1,3 @@
+app/certs/
+docker-compose.override.yml
+app/Dockerfile.local

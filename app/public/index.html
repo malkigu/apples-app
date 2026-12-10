@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hello Apples</title>
+</head>
+<body>
+    <h1>Hello Apples!</h1>
+
+    <h2>Apple inventory</h2>
+
+    <p id="apple-count">Loading...</p>
+
+    <script>
+        async function loadApples() {
+            const result = document.getElementById('apple-count');
+
+            try {
+                const response = await fetch('/api/apples');
+
+                if (!response.ok) {
+                    throw new Error('Failed to fetch apples');
+                }
+
+                const data = await response.json();
+
+                result.textContent = `We have ${data.qty} apples!`;
+            } catch (error) {
+                result.textContent = 'Could not load apple count.';
+                console.error(error);
+            }
+        }
+
+        loadApples();
+    </script>
+</body>
+</html>
