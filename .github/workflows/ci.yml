@@ -1,4 +1,4 @@
-
+  
 name: Apples Application CI
 
 on:
@@ -44,8 +44,9 @@ jobs:
 
       - name: Run integration tests
         run: |
-          chmod +x tests/test-api.sh
+          chmod +x tests/test-api.sh tests/test-database.sh
           ./tests/test-api.sh
+          ./tests/test-database.sh
 
       - name: Show container status
         if: always()
