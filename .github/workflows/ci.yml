@@ -1,5 +1,5 @@
-  
-name: Apples Application CI
+
+name: Apples Application CI/CD
 
 on:
   push:
@@ -9,24 +9,33 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+  packages: write
+
 jobs:
   build-and-test:
     name: Build and Integration Test
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Get source code
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Validate Docker Compose
       - name: Validate Docker Compose
         run: docker compose config
 
+      # 3. Build application and infrastructure
       - name: Build application
         run: docker compose build
 
+      # 4. Start all containers
       - name: Start infrastructure
         run: docker compose up -d
 
+      # 5. Wait until all services are healthy
       - name: Wait for services
         run: |
           for i in $(seq 1 30); do
@@ -42,16 +51,57 @@ jobs:
           docker compose ps
           exit 1
 
+      # 6. Run integration tests
       - name: Run integration tests
         run: |
           chmod +x tests/test-api.sh tests/test-database.sh
           ./tests/test-api.sh
           ./tests/test-database.sh
 
+      # 7. Show container status
       - name: Show container status
         if: always()
         run: docker compose ps
 
+      # 8. Cleanup test environment
       - name: Cleanup
         if: always()
         run: docker compose down -v
+
+      # 9. Configure Docker Buildx
+      - name: Set up Docker Buildx
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/setup-buildx-action@v3
+
+      # 10. Generate Docker image tags
+      - name: Docker metadata
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha
+            type=raw,value=latest
+
+      # 11. Login to GitHub Container Registry
+      - name: Login to GHCR
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 12. Build and publish Docker image
+      - name: Build and push Docker image
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./app
+          file: ./app/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
