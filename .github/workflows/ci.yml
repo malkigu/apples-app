@@ -1,4 +1,3 @@
-
 name: Apples Application CI/CD
 
 on:
@@ -31,23 +30,58 @@ jobs:
       - name: Build application
         run: docker compose build
 
-      # 4. Start all containers
+      # 4. Start all containers with 3 application replicas
       - name: Start infrastructure
-        run: docker compose up -d
+        run: docker compose up -d --scale app=3
 
       # 5. Wait until all services are healthy
       - name: Wait for services
+        shell: bash
         run: |
           for i in $(seq 1 30); do
-            if [ "$(docker inspect --format '{{.State.Health.Status}}' apples-app 2>/dev/null)" = "healthy" ] &&
-               [ "$(docker inspect --format '{{.State.Health.Status}}' apples-mongodb 2>/dev/null)" = "healthy" ] &&
-               [ "$(docker inspect --format '{{.State.Health.Status}}' apples-nginx 2>/dev/null)" = "healthy" ]; then
+            APP_IDS=$(docker compose ps -q app)
+            APP_COUNT=$(echo "$APP_IDS" | sed '/^$/d' | wc -l)
+
+            ALL_HEALTHY=true
+
+            # Verify that exactly 3 application instances are running
+            if [ "$APP_COUNT" -ne 3 ]; then
+              ALL_HEALTHY=false
+            else
+              # Verify health of every application instance
+              for id in $APP_IDS; do
+                STATUS=$(docker inspect --format '{{.State.Health.Status}}' "$id")
+                if [ "$STATUS" != "healthy" ]; then
+                  ALL_HEALTHY=false
+                fi
+              done
+            fi
+
+            # Verify MongoDB health
+            MONGO_ID=$(docker compose ps -q mongodb)
+            if [ -z "$MONGO_ID" ] ||
+               [ "$(docker inspect --format '{{.State.Health.Status}}' "$MONGO_ID")" != "healthy" ]; then
+              ALL_HEALTHY=false
+            fi
+
+            # Verify Nginx health
+            NGINX_ID=$(docker compose ps -q nginx)
+            if [ -z "$NGINX_ID" ] ||
+               [ "$(docker inspect --format '{{.State.Health.Status}}' "$NGINX_ID")" != "healthy" ]; then
+              ALL_HEALTHY=false
+            fi
+
+            if [ "$ALL_HEALTHY" = true ]; then
               echo "All services are healthy"
+              echo "3 application instances are running"
               exit 0
             fi
+
+            echo "Waiting for services... Attempt $i/30"
             sleep 2
           done
 
+          echo "ERROR: Services did not become healthy in time"
           docker compose ps
           exit 1
 

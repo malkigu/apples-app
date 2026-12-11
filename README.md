@@ -1,55 +1,86 @@
 # Apples Inventory Application
 
-A containerized Node.js application that displays apple inventory from MongoDB.
+A containerized Node.js application that displays apple inventory stored in MongoDB.
 
-The entire infrastructure is defined as code using Docker Compose.
+The infrastructure is defined as code using Docker Compose. The application runs with multiple replicas behind an Nginx reverse proxy, providing load balancing and improved availability.
 
 ## Architecture
 
-The system consists of three independent containers:
+The system consists of four logical components:
 
-1. **Nginx** – Reverse proxy and public entry point.
-2. **Node.js + Express** – Backend application and REST API.
+1. **Nginx** – Reverse proxy, public entry point, and load balancer.
+2. **Node.js + Express** – Three application replicas serving the REST API.
 3. **MongoDB** – Database storing inventory information.
+4. **Docker Compose** – Defines and manages the infrastructure, networking, volumes, and services.
 
 All containers communicate through a dedicated Docker bridge network named `apples-network`.
 
 Only Nginx exposes a port to the host machine.
 
+### Architecture Diagram
+
 ```text
-             Browser
-                |
-                | HTTP :80
-                v
-          +-----------+
-          |   Nginx   |
-          |  Port 80  |
-          +-----------+
-                |
-                | HTTP :3000
-                v
-          +-----------+
-          |  Node.js  |
-          |  Express  |
-          +-----------+
-                |
-                | MongoDB Protocol :27017
-                v
-          +-----------+
-          |  MongoDB  |
-          |  Database |
-          +-----------+
+                       Browser
+                          |
+                          | HTTP :80
+                          v
+                  +---------------+
+                  |     Nginx     |
+                  | Reverse Proxy |
+                  | Load Balancer |
+                  +---------------+
+                          |
+              Round Robin Load Balancing
+                 /        |        \
+                v         v         v
+          +---------+ +---------+ +---------+
+          | Node.js | | Node.js | | Node.js |
+          | App #1  | | App #2  | | App #3  |
+          |  :3000  | |  :3000  | |  :3000  |
+          +---------+ +---------+ +---------+
+                 \        |        /
+                  \       |       /
+                   v      v      v
+                  +---------------+
+                  |    MongoDB    |
+                  |    :27017     |
+                  +---------------+
 ```
+
+### Load Balancing
+
+Nginx distributes incoming requests between the three application replicas using the Round Robin algorithm.
+
+The configuration uses Docker's embedded DNS resolver to dynamically resolve the application service:
+
+- Resolver: `127.0.0.11`
+- Upstream service: `app:3000`
+- Load balancing algorithm: Round Robin
+
+An `X-Upstream-Addr` response header is configured to help identify which application replica handled each request.
+
+### Failover
+
+The application runs with three replicas to improve service availability.
+
+A replica failure was simulated by stopping one application container. Nginx logged an upstream connection failure and temporarily disabled the unavailable upstream.
+
+The test also exposed a brief HTTP 502 response during the failure. Subsequent requests were served by the remaining replicas.
+
+This demonstrates why failover behavior must be tested, monitored, and tuned rather than assuming that multiple replicas guarantee uninterrupted availability.
 
 ## Technologies
 
-- Node.js
+- Node.js 22
 - Express.js
-- MongoDB
+- MongoDB 8
 - Docker
-- Docker Compose
+- Docker Compose v2
 - Nginx
 - Linux containers
+- GitHub Actions
+- GitHub Container Registry (GHCR)
+- Shell scripting
 
 ## Prerequisites
 
@@ -61,10 +92,15 @@ Only Nginx exposes a port to the host machine.
 
 ```text
 apples-app/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── app/
 │   ├── public/
+│   │   └── index.html
 │   ├── src/
 │   │   ├── routes/
+│   │   │   └── apples.js
 │   │   ├── database.js
 │   │   └── server.js
 │   ├── Dockerfile
@@ -76,9 +112,10 @@ apples-app/
 │   └── default.conf
 ├── scripts/
 │   ├── provision.sh
-│   └── test-api.sh
+│   └── deploy.sh
 ├── tests/
-│   └── test-api.sh
+│   ├── test-api.sh
+│   └── test-database.sh
 ├── docker-compose.yml
 └── README.md
 ```
@@ -92,11 +129,24 @@ git clone <YOUR_REPOSITORY_URL>
 cd apples-app
 ```
 
+Make the provisioning script executable:
+
+```bash
+chmod +x scripts/provision.sh
+```
+
 Build and start the infrastructure:
 
 ```bash
 ./scripts/provision.sh
 ```
+
+The provisioning script:
+
+1. Verifies that Docker is running.
+2. Builds the application image.
+3. Starts MongoDB, Nginx, and three application replicas.
+4. Waits until all five containers report a healthy status.
 
 Open the application:
 
@@ -115,84 +165,3 @@ Example response:
 ```json
 {
   "name": "apples",
-  "qty": 5
-}
-```
-
-## Database
-
-MongoDB database: `applesdb`
-
-Collection: `inventory`
-
-Initial inventory:
-
-| Item | Quantity | Rating |
-|---|---:|---:|
-| Apples | 5 | 3 |
-| Bananas | 7 | 1 |
-| Oranges | 6 | 2 |
-| Avocados | 3 | 5 |
-
-The database is initialized automatically when MongoDB starts with an empty data directory.
-
-## Networking
-
-The containers use a dedicated Docker bridge network.
-
-Internal service communication:
-
-- Nginx → `app:3000`
-- Application → `mongodb:27017`
-
-Only port 80 is published to the host.
-
-MongoDB data is persisted using a named Docker volume.
-
-## Health Checks
-
-Docker Compose defines health checks for all services:
-
-- MongoDB: verifies database availability using `mongosh`.
-- Application: verifies the apples API endpoint.
-- Nginx: verifies the API through the reverse proxy.
-
-The application waits for MongoDB to become healthy before starting.
-
-## Running Tests
-
-Run the API integration test:
-
-```bash
-./tests/test-api.sh
-```
-
-## Stopping the Infrastructure
-
-```bash
-docker compose down
-```
-
-To remove containers and the database volume:
-
-```bash
-docker compose down -v
-```
-
-**Warning:** Removing the volume deletes persisted database data.
-
-## Security Considerations
-
-- MongoDB is not published to the host.
-- The Node.js application is not published directly to the host.
-- Nginx is the only public entry point.
-- The database uses a persistent named volume.
-- Containers run on a dedicated Docker network.
-
-## Future Improvements
-
-- GitHub Actions CI/CD pipeline.
-- Automated unit and integration tests.
-- Multiple application replicas.
-- Load balancing.
-- Monitoring and centralized logging.
