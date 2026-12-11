@@ -18,6 +18,7 @@ services:
       - apples-network
 
   app:
+    image: ghcr.io/malkigu/apples-app:latest
     build:
       context: ./app
       dockerfile: Dockerfile
